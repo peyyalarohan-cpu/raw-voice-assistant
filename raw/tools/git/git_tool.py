@@ -4,6 +4,7 @@ RAW Git Tool — status, diff, commit, branch creation within workspace.
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 from typing import Any
 
 from raw.security.permissions.classifier import RiskLevel
@@ -55,6 +56,19 @@ class GitTool(BaseTool):
         for val in kwargs.values():
             if isinstance(val, str) and ("--force" in val or "-f" in val):
                 return False, "Force flags are not allowed in V1 git operations"
+
+        # A value starting with "-" would be parsed by git as an option:
+        # `git diff --output=<path>` writes a file anywhere, yet diff is SAFE.
+        for name in ("file_path", "branch_name"):
+            if str(kwargs.get(name) or "").startswith("-"):
+                return False, f"{name} must not start with '-'"
+
+        file_path = kwargs.get("file_path")
+        if file_path:
+            try:
+                self._guard.validate(Path(repo_path) / str(file_path))
+            except PermissionError as e:
+                return False, str(e)
         return True, ""
 
     def classify_risk(self, operation: str, **_: Any) -> RiskLevel:
@@ -75,7 +89,7 @@ class GitTool(BaseTool):
 
             elif operation == "diff":
                 file_path = kwargs.get("file_path", "")
-                cmd = ["git", "diff"] + ([str(file_path)] if file_path else [])
+                cmd = ["git", "diff"] + (["--", str(file_path)] if file_path else [])
                 return await self._run(cmd, cwd=resolved)
 
             elif operation == "log":
