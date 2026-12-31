@@ -42,6 +42,33 @@ class TestGitToolExecute:
         result = await tool.execute(operation="diff", repo_path=str(repo))
         assert result.success
 
+    async def test_diff_can_be_limited_to_one_file(self, tool, repo):
+        for name in ("a.txt", "b.txt"):
+            (repo / name).write_text("old\n")
+        subprocess.run(["git", "add", "."], cwd=repo, check=True)
+        await tool.execute(operation="commit", repo_path=str(repo), message="init commit")
+        for name in ("a.txt", "b.txt"):
+            (repo / name).write_text("new\n")
+        result = await tool.execute(operation="diff", repo_path=str(repo), file_path="a.txt")
+        assert result.success
+        assert "a.txt" in result.output
+        assert "b.txt" not in result.output
+
+    async def test_diff_rejects_git_options_as_file_path(self, tool, repo, tmp_path_factory):
+        target = tmp_path_factory.mktemp("outside") / "written.txt"
+        result = await tool.execute(
+            operation="diff", repo_path=str(repo), file_path=f"--output={target}"
+        )
+        assert not result.success
+        assert not target.exists()
+
+    async def test_diff_rejects_file_outside_workspace(self, tool, repo, tmp_path_factory):
+        outside = tmp_path_factory.mktemp("outside") / "secret.txt"
+        result = await tool.execute(
+            operation="diff", repo_path=str(repo), file_path=str(outside)
+        )
+        assert not result.success
+
     async def test_commit_creates_commit(self, tool, repo):
         (repo / "a.txt").write_text("hello")
         subprocess.run(["git", "add", "a.txt"], cwd=repo, check=True)
