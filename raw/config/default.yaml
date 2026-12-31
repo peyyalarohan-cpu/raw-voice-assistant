@@ -1,0 +1,157 @@
+raw:
+  env: development
+  log_level: INFO
+  log_dir: raw/logs
+
+voice:
+  wake_word:
+    engine: openwakeword
+    phrase: "Hey RAW"
+    sensitivity: 0.89         # score threshold (0.0–1.0); raise if it false-triggers, lower if it misses
+    trigger_frames: 2         # consecutive 80ms frames above threshold before firing; debounces noise spikes
+    # Custom "Hey RAW" model (scripts/hey_raw.onnx) takes precedence over
+    # builtin_model. sensitivity above is the value scripts/train_wake_word.py
+    # recommended for the current model — retraining prints a new one.
+    # Measured on held-out synthetic clips streamed through OpenWakeWord: room
+    # noise averages 0.18 vs 0.83 for a spoken wake word, missing ~20% of the
+    # deliberately-hard quiet/distant ones. Recording ~25 samples of your own
+    # voice closes most of that gap:
+    #   python scripts/train_wake_word.py --record 25
+    #   python scripts/train_wake_word.py --record-noise 60
+    #   python scripts/train_wake_word.py
+    # Set model_path back to null to fall back to builtin_model instead.
+    model_path: scripts/hey_raw.onnx
+    builtin_model: hey_jarvis   # pretrained OWW model: hey_jarvis | alexa | hey_mycroft | hey_rhasspy
+
+  speech_to_text:
+    engine: faster_whisper
+    model: small.en            # tiny.en | base.en | small.en | medium.en
+    device: cpu                # cpu | cuda
+    # Below this → ask to repeat. Whisper's avg-logprob→confidence tends to run
+    # low (real speech often lands ~0.3–0.5), so 0.65 rejects valid commands.
+    # Lower it if RAW keeps saying "I'm not confident"; raise it if noise slips
+    # through. After conversation.max_retries low-confidence tries, RAW gives up.
+    confidence_threshold: 0.4
+    language: en
+
+  text_to_speech:
+    engine: piper
+    model: en_US-lessac-medium  # Piper model name
+    sample_rate: 22050
+    cache_common_phrases: true   # Pre-render common responses at startup
+
+  voice_activity_detection:
+    engine: silero
+    threshold: 0.5
+    silence_duration_ms: 800    # ms of silence before end-of-speech
+    min_speech_duration_ms: 250 # Ignore shorter bursts
+
+conversation:
+  timeout_seconds: 30           # Idle timeout in WAITING_FOR_RESPONSE
+  long_task_threshold_seconds: 15  # Trigger progress updates after this
+  progress_interval_seconds: 10    # How often to speak progress updates
+  max_retries: 3
+
+security:
+  approvals:
+    sensitive_ttl_seconds: 60
+    critical_ttl_seconds: 30
+    critical_confirmation_phrase: "Confirm critical action"
+
+  workspace:
+    allowed_dirs: []            # Populate with project directories
+    blocked_dirs:
+      - "~/.ssh"
+      - "~/.aws"
+      - "~/.kube"
+      - "~/.gnupg"
+      - "/etc"
+      - "/System"
+      - "/Windows"
+      - "C:/Windows"
+      - "C:/Program Files"
+      - "%APPDATA%/Microsoft"
+      - "%LOCALAPPDATA%/Microsoft"
+
+  secret_detection:
+    enabled: true
+    mask_character: "█"
+    patterns:
+      - name: aws_access_key
+        regex: 'AKIA[0-9A-Z]{16}'
+      - name: aws_secret_key
+        regex: '(?i)aws.{0,20}secret.{0,20}[=:]\s*[A-Za-z0-9/+=]{40}'
+      - name: generic_api_key
+        regex: '(?i)(api[_-]?key|apikey)\s*[=:]\s*["'']?[A-Za-z0-9_\-]{16,}'
+      - name: generic_token
+        regex: '(?i)(token|secret|password|passwd|pwd)\s*[=:]\s*["'']?[A-Za-z0-9_\-!@#$%^&*]{8,}'
+      - name: private_key_header
+        regex: '-----BEGIN (RSA|EC|OPENSSH|PGP) PRIVATE KEY-----'
+
+  dangerous_commands:
+    - "rm -rf"
+    - "git push --force"
+    - "git push -f"
+    - "drop database"
+    - "drop table"
+    - "truncate table"
+    - "delete from"
+    - "destroy environment"
+    - "format disk"
+    - "mkfs"
+
+memory:
+  db_path: raw/logs/raw.db
+  max_conversation_history: 50
+  max_recent_commands: 100
+
+claude:
+  sdk:
+    # Sonnet, not Opus: the Planner + AgentLoop call this on every command and
+    # every tool-use iteration, and Opus's rate limits are far tighter on most
+    # account tiers — Opus calls were 429-ing immediately even for one trivial
+    # command. Sonnet has plenty of headroom for planning + agentic tool-use.
+    model: claude-sonnet-5
+    max_tokens: 8192
+    # null = omit the field. claude-sonnet-5 400s on an explicit temperature
+    # ("temperature is deprecated for this model") — set a number here only
+    # for a model that actually accepts one.
+    temperature: null
+    streaming: true
+  cli:
+    command: claude                # Claude Code CLI binary name
+    output_format: json
+    timeout_seconds: 300
+
+agent:
+  max_iterations: 15           # Hard cap on observe->think->act steps per command
+  step_timeout_seconds: 60     # Wall-clock budget for a single tool execute() call
+  planner_enabled: true
+
+browser:
+  engine: playwright
+  headless: true
+  isolated: true                # Fresh browser context, no persisted cookies/profile/logins
+  nav_timeout_seconds: 30
+
+system:
+  # Spoken app name -> executable/command. Only names listed here can ever be
+  # launched — an unrecognized name is refused outright, never attempted.
+  allowed_apps:
+    chrome: "C:/Program Files/Google/Chrome/Application/chrome.exe"
+    notepad: "notepad.exe"
+    explorer: "explorer.exe"
+    vscode: "code"
+  # Prefix allowlist for opening a path (e.g. in Explorer) outside the coding
+  # workspace. Empty by default — opt in per-machine.
+  allowed_paths:
+    - "~/Desktop"
+    - "~/Documents"
+    - "~/Downloads"
+  media_control_enabled: true
+  window_control_enabled: true
+  # Which allowed_apps entries get the browser tool's automation attached to
+  # them (via Chrome's remote-debugging CDP) when launched — "open chrome and
+  # search for X" then actually searches in that real, visible window.
+  browser_apps:
+    - "chrome"

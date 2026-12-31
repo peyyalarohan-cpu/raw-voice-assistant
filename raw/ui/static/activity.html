@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>RAW — Activity Log</title>
+<style>
+  :root {
+    --bg:        #0a0a0f;
+    --surface:   #12121a;
+    --border:    #1e1e2e;
+    --text:      #e2e2f0;
+    --muted:     #6b6b8a;
+    --accent:    #7c6af7;
+    --accent2:   #a78bfa;
+    --green:     #34d399;
+    --amber:     #fbbf24;
+    --red:       #f87171;
+    --blue:      #60a5fa;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: 'Segoe UI', system-ui, sans-serif;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+  }
+
+  header {
+    display: flex;
+    align-items: center;
+    padding: 0 24px;
+    height: 56px;
+    border-bottom: 1px solid var(--border);
+    background: var(--surface);
+    gap: 12px;
+    flex-shrink: 0;
+  }
+  .logo { font-size: 18px; font-weight: 800; letter-spacing: 0.12em; color: var(--accent2); }
+  .version { font-size: 11px; color: var(--muted); margin-top: 1px; }
+  .nav-link {
+    margin-left: auto;
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--muted);
+    text-decoration: none;
+    padding: 6px 14px;
+    border: 1px solid var(--border);
+    border-radius: 20px;
+    transition: color 0.2s, border-color 0.2s;
+  }
+  .nav-link:hover { color: var(--accent2); border-color: var(--accent2); }
+
+  main {
+    flex: 1;
+    overflow: auto;
+    padding: 20px 24px;
+  }
+
+  .empty-state {
+    color: var(--muted);
+    font-size: 13px;
+    padding: 32px 0;
+    text-align: center;
+  }
+
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12.5px;
+  }
+  thead th {
+    text-align: left;
+    padding: 8px 12px;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--muted);
+    border-bottom: 1px solid var(--border);
+    position: sticky;
+    top: 0;
+    background: var(--bg);
+  }
+  tbody td {
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--border);
+    color: var(--text);
+    vertical-align: top;
+  }
+  tbody tr:hover { background: var(--surface); }
+  td.timestamp { color: var(--muted); white-space: nowrap; }
+  td.details { color: var(--muted); max-width: 420px; }
+
+  .badge {
+    display: inline-block;
+    padding: 2px 9px;
+    border-radius: 20px;
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    background: var(--border);
+    color: var(--muted);
+  }
+  .badge.risk-sensitive { background: rgba(251,191,36,0.15); color: var(--amber); }
+  .badge.risk-critical  { background: rgba(248,113,113,0.15); color: var(--red); }
+  .badge.risk-safe      { background: rgba(52,211,153,0.12); color: var(--green); }
+  .badge.result-success { background: rgba(52,211,153,0.15); color: var(--green); }
+  .badge.result-failure,
+  .badge.result-denied,
+  .badge.result-expired { background: rgba(248,113,113,0.15); color: var(--red); }
+
+  .conn-dot {
+    width: 7px; height: 7px; border-radius: 50%;
+    background: var(--muted);
+    transition: background 0.3s;
+  }
+  .conn-dot.connected { background: var(--green); box-shadow: 0 0 6px var(--green); }
+</style>
+</head>
+<body>
+
+<header>
+  <div>
+    <div class="logo">RAW</div>
+    <div class="version">Activity Log</div>
+  </div>
+  <div class="conn-dot" id="connDot"></div>
+  <a class="nav-link" href="/">&larr; Back to conversation</a>
+</header>
+
+<main>
+  <div class="empty-state" id="emptyState" style="display:none;">No activity yet.</div>
+  <table id="logTable" style="display:none;">
+    <thead>
+      <tr>
+        <th>Time</th>
+        <th>Activity</th>
+        <th>Tool</th>
+        <th>Risk</th>
+        <th>Result</th>
+        <th>Details</th>
+      </tr>
+    </thead>
+    <tbody id="logBody"></tbody>
+  </table>
+</main>
+
+<script>
+const connDot = document.getElementById('connDot');
+const logTable = document.getElementById('logTable');
+const emptyState = document.getElementById('emptyState');
+const logBody = document.getElementById('logBody');
+
+function escHtml(s) {
+  return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+function formatTime(iso) {
+  try {
+    return new Date(iso).toLocaleTimeString();
+  } catch {
+    return iso || '';
+  }
+}
+
+function formatToolArgs(toolArgs) {
+  if (!toolArgs || typeof toolArgs !== 'object') return '';
+  const keys = Object.keys(toolArgs);
+  if (!keys.length) return '';
+  return keys.map((k) => `${k}: ${toolArgs[k]}`).join(', ');
+}
+
+function renderRow(entry) {
+  const tr = document.createElement('tr');
+  // The fine-grained claude_api:* rows have no user_command — fall back to
+  // the model (from tool_args) rather than leaving the cell blank.
+  const activity = entry.user_command || formatToolArgs(entry.tool_args) || entry.tool || '';
+  const details = entry.failure_reason || formatToolArgs(entry.tool_args) || '';
+  const risk = (entry.risk_level || '').toLowerCase();
+  const result = (entry.result || '').toLowerCase();
+
+  tr.innerHTML = `
+    <td class="timestamp">${escHtml(formatTime(entry.timestamp))}</td>
+    <td>${escHtml(activity)}</td>
+    <td>${escHtml(entry.tool || '')}</td>
+    <td>${risk ? `<span class="badge risk-${risk}">${escHtml(entry.risk_level)}</span>` : ''}</td>
+    <td>${result ? `<span class="badge result-${result}">${escHtml(entry.result)}</span>` : ''}</td>
+    <td class="details">${escHtml(details)}</td>
+  `;
+  return tr;
+}
+
+function render(entries) {
+  if (!entries.length) {
+    emptyState.style.display = 'block';
+    logTable.style.display = 'none';
+    return;
+  }
+  emptyState.style.display = 'none';
+  logTable.style.display = 'table';
+  logBody.innerHTML = '';
+  // Newest first.
+  for (let i = entries.length - 1; i >= 0; i--) {
+    logBody.appendChild(renderRow(entries[i]));
+  }
+}
+
+async function fetchAndRender() {
+  try {
+    const res = await fetch('/api/audit-log');
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const entries = await res.json();
+    render(entries);
+    connDot.classList.add('connected');
+  } catch (e) {
+    connDot.classList.remove('connected');
+  }
+}
+
+fetchAndRender();
+setInterval(fetchAndRender, 4000);
+</script>
+</body>
+</html>
